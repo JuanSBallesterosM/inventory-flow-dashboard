@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# regenerated on every pipeline run; the merge script's own safety net,
+# not something worth tracking in git history
+docs/backups/

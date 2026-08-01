@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Multi-Warehouse Inventory Flow Dashboard (Demo)</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface-1: #1a1a19;
+    --text-primary: #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+    --grid: #2c2c2a;
+    --border: rgba(255, 255, 255, 0.10);
+    --series-blue: #3987e5;
+    --series-orange: #d95926;
+    --series-aqua: #199e70;
+    --series-yellow: #c98500;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 28px 24px 64px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  header h1 { font-size: 1.4rem; font-weight: 600; margin: 0; }
+  header p { color: var(--text-secondary); margin: 4px 0 0; font-size: 0.85rem; }
+
+  .pending-badge {
+    display: inline-flex; gap: 10px; align-items: center;
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 999px; padding: 6px 14px; font-size: 0.78rem; color: var(--text-secondary);
+  }
+  .pending-badge b { color: var(--series-yellow); }
+
+  nav.tabs { display: flex; gap: 8px; margin: 24px 0 20px; border-bottom: 1px solid var(--border); }
+  nav.tabs button {
+    background: none; border: none; color: var(--text-secondary);
+    padding: 10px 4px; margin-right: 20px; font-size: 0.9rem; cursor: pointer;
+    border-bottom: 2px solid transparent;
+  }
+  nav.tabs button.active { color: var(--text-primary); border-bottom-color: var(--series-blue); }
+
+  .yr-pills { display: flex; gap: 8px; margin-bottom: 20px; }
+  .yr-pills button {
+    background: var(--surface-1); border: 1px solid var(--border); color: var(--text-secondary);
+    border-radius: 999px; padding: 6px 16px; font-size: 0.82rem; cursor: pointer;
+  }
+  .yr-pills button.active { background: var(--series-blue); color: #fff; border-color: var(--series-blue); }
+
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  .flow-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .flow-col h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin: 0 0 10px; }
+  .flow-box {
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px; margin-bottom: 10px; cursor: pointer; transition: border-color 0.15s;
+  }
+  .flow-box:hover { border-color: var(--series-blue); }
+  .flow-box .label { font-size: 0.82rem; color: var(--text-secondary); }
+  .flow-box .value { font-size: 1.3rem; font-weight: 600; margin-top: 4px; }
+
+  figure { margin: 0; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
+  figcaption { font-size: 0.9rem; font-weight: 600; margin-bottom: 4px; }
+  .chart-container { height: 300px; margin-top: 12px; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 0.82rem; }
+  table th, table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+  table th { color: var(--text-secondary); font-weight: 500; }
+
+  .zoom-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+    align-items: center; justify-content: center; z-index: 50;
+  }
+  .zoom-overlay.open { display: flex; }
+  .zoom-card {
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+    padding: 22px 24px; width: min(480px, 90vw); max-height: 80vh; overflow-y: auto;
+  }
+  .zoom-card h3 { margin: 0 0 14px; font-size: 1rem; }
+  .zoom-close { float: right; background: none; border: none; color: var(--text-secondary); font-size: 1rem; cursor: pointer; }
+
+  footer { margin-top: 32px; color: var(--text-muted); font-size: 0.78rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Multi-Warehouse Inventory Flow Dashboard</h1>
+      <p>Synthetic demo data. Spare-parts flow across regional/site warehouses, cost allocation, monthly metrics.</p>
+    </div>
+    <div class="pending-badge">
+      Pending classification: <b id="pending-items">-</b> items, <b id="pending-warehouses">-</b> warehouses
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button data-tab="flow" class="active">Flow</button>
+    <button data-tab="costs">Costs</button>
+    <button data-tab="metrics">Metrics</button>
+  </nav>
+
+  <div class="yr-pills" id="yr-pills"></div>
+
+  <section id="tab-flow" class="tab-panel active">
+    <div class="flow-grid">
+      <div class="flow-col">
+        <h3>Entries</h3>
+        <div id="entry-boxes"></div>
+      </div>
+      <div class="flow-col">
+        <h3>Exits</h3>
+        <div id="exit-boxes"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-costs" class="tab-panel">
+    <figure>
+      <figcaption>Total unit cost by category<span style="display:block;font-weight:400;color:var(--text-secondary);font-size:0.78rem;">Direct cost + allocated labor/overhead per kg</span></figcaption>
+      <div class="chart-container"><canvas id="chart-cost"></canvas></div>
+    </figure>
+    <table id="cost-table"></table>
+  </section>
+
+  <section id="tab-metrics" class="tab-panel">
+    <figure>
+      <figcaption>Entries vs exits by month<span style="display:block;font-weight:400;color:var(--text-secondary);font-size:0.78rem;">Total kg across all categories</span></figcaption>
+      <div class="chart-container"><canvas id="chart-metrics"></canvas></div>
+    </figure>
+  </section>
+
+  <footer>Synthetic demo data, deterministically generated for this project.</footer>
+</div>
+
+<div class="zoom-overlay" id="zoom-overlay">
+  <div class="zoom-card">
+    <button class="zoom-close" id="zoom-close">&times;</button>
+    <h3 id="zoom-title"></h3>
+    <table id="zoom-table"></table>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script>
+const COLORS = {
+  textPrimary: "#ffffff",
+  textSecondary: "#c3c2b7",
+  grid: "#2c2c2a",
+  blue: "#3987e5",
+  orange: "#d95926",
+  aqua: "#199e70",
+  yellow: "#c98500",
+};
+
+Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+Chart.defaults.color = COLORS.textSecondary;
+Chart.defaults.borderColor = COLORS.grid;
+Chart.defaults.plugins.tooltip.backgroundColor = "#0d0d0d";
+Chart.defaults.plugins.tooltip.titleColor = COLORS.textPrimary;
+Chart.defaults.plugins.tooltip.bodyColor = COLORS.textSecondary;
+Chart.defaults.plugins.tooltip.borderColor = "rgba(255,255,255,0.10)";
+Chart.defaults.plugins.tooltip.borderWidth = 1;
+
+const ENTRY_LABELS = {
+  ENTRY_REGIONAL_A: "Regional Warehouse A",
+  ENTRY_REGIONAL_B: "Regional Warehouse B",
+  ENTRY_PURCHASES: "Purchases",
+};
+const EXIT_LABELS = {
+  EXIT_SITE_A: "Site A",
+  EXIT_SITE_B: "Site B",
+  EXIT_INTERNAL: "Internal Consumption",
+  EXIT_CLIENT_BILLING: "Client Billing",
+};
+
+const MONTH_ORDER = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+let currentYear = null;
+let costChart = null;
+let metricsChart = null;
+
+function years() {
+  return Object.keys(ENTRIES_ANNUAL).sort();
+}
+
+function sumCategories(catMap) {
+  return Object.values(catMap || {}).reduce((a, b) => a + b, 0);
+}
+
+function openZoom(title, catMap) {
+  document.getElementById("zoom-title").textContent = title;
+  const rows = Object.entries(catMap || {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([cat, kg]) => `<tr><td>${cat}</td><td>${kg.toFixed(1)} kg</td></tr>`)
+    .join("");
+  document.getElementById("zoom-table").innerHTML =
+    `<thead><tr><th>Category</th><th>Kg</th></tr></thead><tbody>${rows}</tbody>`;
+  document.getElementById("zoom-overlay").classList.add("open");
+}
+
+function renderFlow(year) {
+  const entries = ENTRIES_ANNUAL[year] || {};
+  const exits = EXITS_ANNUAL[year] || {};
+
+  const entryHtml = Object.keys(ENTRY_LABELS)
+    .map((key) => {
+      const total = sumCategories(entries[key]);
+      return `<div class="flow-box" data-kind="entry" data-key="${key}">
+        <div class="label">${ENTRY_LABELS[key]}</div>
+        <div class="value">${total.toFixed(1)} kg</div>
+      </div>`;
+    })
+    .join("");
+  document.getElementById("entry-boxes").innerHTML = entryHtml;
+
+  const exitHtml = Object.keys(EXIT_LABELS)
+    .map((key) => {
+      const total = sumCategories(exits[key]);
+      return `<div class="flow-box" data-kind="exit" data-key="${key}">
+        <div class="label">${EXIT_LABELS[key]}</div>
+        <div class="value">${total.toFixed(1)} kg</div>
+      </div>`;
+    })
+    .join("");
+  document.getElementById("exit-boxes").innerHTML = exitHtml;
+
+  document.querySelectorAll(".flow-box").forEach((box) => {
+    box.addEventListener("click", () => {
+      const key = box.dataset.key;
+      const source = box.dataset.kind === "entry" ? entries : exits;
+      const labels = box.dataset.kind === "entry" ? ENTRY_LABELS : EXIT_LABELS;
+      openZoom(labels[key], source[key]);
+    });
+  });
+}
+
+function renderCosts(year) {
+  const costData = COST_ANNUAL[year] || {};
+  const categories = Object.keys(costData);
+  const totalUnitCosts = categories.map((c) => costData[c].total_unit_cost);
+
+  if (costChart) costChart.destroy();
+  costChart = new Chart(document.getElementById("chart-cost"), {
+    type: "bar",
+    data: {
+      labels: categories,
+      datasets: [
+        {
+          data: totalUnitCosts,
+          backgroundColor: [COLORS.blue, COLORS.orange, COLORS.aqua, COLORS.yellow],
+          borderRadius: 4,
+          maxBarThickness: 48,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { beginAtZero: true, title: { display: true, text: "$ / kg" }, grid: { color: COLORS.grid } },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+
+  const rows = categories
+    .map((cat) => {
+      const c = costData[cat];
+      return `<tr><td>${cat}</td><td>${c.quantity_kg.toFixed(1)}</td><td>$${c.billed_value.toFixed(0)}</td>
+        <td>${c.pct_share}%</td><td>$${c.rate_per_kg.toFixed(3)}</td><td>$${c.unit_cost.toFixed(3)}</td>
+        <td>$${c.total_unit_cost.toFixed(3)}</td></tr>`;
+    })
+    .join("");
+  document.getElementById("cost-table").innerHTML =
+    `<thead><tr><th>Category</th><th>Kg</th><th>Billed $</th><th>Share</th><th>Overhead $/kg</th><th>Direct $/kg</th><th>Total $/kg</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+function renderMetrics(year) {
+  const monthly = METRICS[year] || {};
+  const months = Object.keys(monthly).sort((a, b) => MONTH_ORDER.indexOf(a) - MONTH_ORDER.indexOf(b));
+  const entriesData = months.map((m) => monthly[m].total_entries_kg || 0);
+  const exitsData = months.map((m) => monthly[m].total_exits_kg || 0);
+
+  if (metricsChart) metricsChart.destroy();
+  metricsChart = new Chart(document.getElementById("chart-metrics"), {
+    type: "line",
+    data: {
+      labels: months,
+      datasets: [
+        { label: "Entries", data: entriesData, borderColor: COLORS.blue, backgroundColor: COLORS.blue, borderWidth: 2, tension: 0.2 },
+        { label: "Exits", data: exitsData, borderColor: COLORS.orange, backgroundColor: COLORS.orange, borderWidth: 2, tension: 0.2 },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: { legend: { labels: { color: COLORS.textSecondary } } },
+      scales: {
+        y: { title: { display: true, text: "Kg" }, grid: { color: COLORS.grid } },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderAll(year) {
+  currentYear = year;
+  document.querySelectorAll(".yr-pills button").forEach((b) => b.classList.toggle("active", b.dataset.year === year));
+  renderFlow(year);
+  renderCosts(year);
+  renderMetrics(year);
+}
+
+function init() {
+  document.getElementById("pending-items").textContent = PENDING_SUMMARY.pending_items;
+  document.getElementById("pending-warehouses").textContent = PENDING_SUMMARY.pending_warehouses;
+
+  const yrPills = document.getElementById("yr-pills");
+  yrPills.innerHTML = years()
+    .map((y) => `<button data-year="${y}">${y}</button>`)
+    .join("");
+  yrPills.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => renderAll(b.dataset.year)));
+
+  document.querySelectorAll("nav.tabs button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("nav.tabs button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    });
+  });
+
+  document.getElementById("zoom-close").addEventListener("click", () => {
+    document.getElementById("zoom-overlay").classList.remove("open");
+  });
+  document.getElementById("zoom-overlay").addEventListener("click", (e) => {
+    if (e.target.id === "zoom-overlay") e.target.classList.remove("open");
+  });
+
+  renderAll(years()[years().length - 1]);
+}
+
+init();
+</script>
+</body>
+</html>
